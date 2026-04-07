@@ -7,14 +7,10 @@ replays through nokamute, and produces training examples.
 Usage:
     python -m hive.HiveBootstrap --output bootstrap_examples.pkl --max-games 10000
 """
-import os
-import sys
 import argparse
 from pickle import Pickler
 from tqdm import tqdm
 import numpy as np
-
-sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 
 import nokamute
 from hive.HiveLogic import (

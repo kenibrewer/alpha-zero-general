@@ -1,9 +1,5 @@
 import unittest
-import sys
-import os
 import numpy as np
-
-sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 
 from hive.HiveGame import HiveGame
 from hive.HivePlayers import RandomPlayer, GreedyPlayer

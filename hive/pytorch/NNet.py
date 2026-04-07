@@ -1,9 +1,7 @@
 import os
-import sys
 import numpy as np
 from tqdm import tqdm
 
-sys.path.append(os.path.join(os.path.dirname(__file__), '../..'))
 from utils import *
 from NeuralNet import NeuralNet
 

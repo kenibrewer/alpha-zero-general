@@ -1,7 +1,5 @@
 import unittest
 import numpy as np
-import sys, os
-sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 
 from hive.HiveGame import HiveGame
 from hive.HiveLogic import NUM_CHANNELS, BOARD_SIZE, ACTION_SIZE

@@ -5,10 +5,6 @@ Plays a short game between random players to verify the full pipeline works:
 HiveGame -> HiveLogic encoding -> NNet -> MCTS -> Arena.
 """
 import unittest
-import sys
-import os
-
-sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 
 import numpy as np
 from utils import dotdict

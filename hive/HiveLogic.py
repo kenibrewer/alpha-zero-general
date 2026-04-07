@@ -5,6 +5,8 @@ Converts nokamute GameState objects to numpy tensors and provides the
 canonical action-index mapping for use with alpha-zero-general.
 """
 
+from collections import defaultdict
+
 import numpy as np
 
 # ---------------------------------------------------------------------------
@@ -93,7 +95,6 @@ def encode_board(game_state):
 
     # Group pieces by (q, r) and sort by stack_height to determine layers.
     # pieces() returns all pieces including underworld (stacked-under) pieces.
-    from collections import defaultdict
     stacks = defaultdict(list)
     for p in pieces:
         stacks[(p.q, p.r)].append(p)

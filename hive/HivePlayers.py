@@ -1,5 +1,7 @@
 import numpy as np
 
+from hive.HiveLogic import NUM_PIECE_TYPES
+
 
 class RandomPlayer:
     def __init__(self, game):
@@ -17,18 +19,16 @@ class GreedyPlayer:
 
     def play(self, board):
         valids = self.game.getValidMoves(board, 1)
-        candidates = []
-        for a in range(self.game.getActionSize()):
-            if valids[a] == 0:
-                continue
+        valid_actions = np.where(valids == 1)[0]
+        best_score, best_action = float('-inf'), valid_actions[0]
+        for a in valid_actions:
             next_board, _ = self.game.getNextState(board, 1, a)
-            # Use piece count difference as a simple heuristic
-            p1_count = np.sum(next_board[:8] > 0)
-            p2_count = np.sum(next_board[8:16] > 0)
+            p1_count = np.sum(next_board[:NUM_PIECE_TYPES] > 0)
+            p2_count = np.sum(next_board[NUM_PIECE_TYPES:2 * NUM_PIECE_TYPES] > 0)
             score = p1_count - p2_count
-            candidates.append((score, a))
-        candidates.sort(reverse=True)
-        return candidates[0][1]
+            if score > best_score:
+                best_score, best_action = score, a
+        return best_action
 
 
 class HumanPlayer:

@@ -57,7 +57,7 @@ class HiveNNet(nn.Module):
         self.policy_fc = nn.Linear(policy_pool_channels * BOARD_SIZE * BOARD_SIZE, self.action_size)
 
         # Value head
-        self.value_conv_type = enn.FieldType(self.gspace, 1 * [self.gspace.regular_repr])
+        self.value_conv_type = enn.FieldType(self.gspace, [self.gspace.regular_repr])
         self.value_conv = enn.R2Conv(self.feature_type, self.value_conv_type, kernel_size=1)
         self.value_bn = enn.InnerBatchNorm(self.value_conv_type)
         self.value_relu = enn.ReLU(self.value_conv_type)

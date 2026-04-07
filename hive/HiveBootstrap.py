@@ -88,12 +88,8 @@ def replay_game_to_examples(uhp_string):
             break  # unparseable move, stop
 
         # Find which canonical index this move corresponds to
-        played_key = played_move.sort_key()
-        action_index = None
-        for i, m in enumerate(sorted_moves):
-            if m.sort_key() == played_key:
-                action_index = i
-                break
+        key_to_idx = {m.sort_key(): i for i, m in enumerate(sorted_moves)}
+        action_index = key_to_idx.get(played_move.sort_key())
 
         if action_index is None:
             break  # move not found in legal moves

@@ -21,8 +21,8 @@ PIECE_TYPES = ['queen', 'beetle', 'grasshopper', 'ant', 'spider',
 PIECE_TYPE_INDEX = {pt: i for i, pt in enumerate(PIECE_TYPES)}
 
 MAX_STACK_HEIGHT = 5
-CHANNELS_PER_LAYER = 17   # 8 P1 types + 8 P2 types + 1 height
-NUM_CHANNELS = 89         # 17 * 5 + 4 global planes
+CHANNELS_PER_LAYER = 2 * NUM_PIECE_TYPES + 1  # 17: P1 types + P2 types + height
+NUM_CHANNELS = CHANNELS_PER_LAYER * MAX_STACK_HEIGHT + 4  # 89
 ACTION_SIZE = 6144        # indexed legal moves (upper bound)
 MAX_TURNS = 200
 
@@ -182,26 +182,25 @@ def get_valid_moves_vector(game_state):
     """
     moves = canonical_move_ordering(game_state.legal_moves())
     valids = np.zeros(ACTION_SIZE, dtype=np.float32)
-    for i in range(len(moves)):
-        if i >= ACTION_SIZE:
-            break
-        valids[i] = 1.0
+    n = min(len(moves), ACTION_SIZE)
+    valids[:n] = 1.0
     return valids
 
 
-def decode_action(action_index, game_state):
+def decode_action(action_index, game_state, sorted_moves=None):
     """
     Map an action index back to a PyMove object.
 
-    The action index is simply the position in the canonically-sorted legal
-    move list.
+    If *sorted_moves* is provided, use it directly (avoids re-sorting).
+    Otherwise, generate and sort legal moves from the game state.
     """
     if not (0 <= action_index < ACTION_SIZE):
         raise ValueError(f"action_index {action_index} out of range [0, {ACTION_SIZE})")
 
-    moves = canonical_move_ordering(game_state.legal_moves())
-    if action_index >= len(moves):
+    if sorted_moves is None:
+        sorted_moves = canonical_move_ordering(game_state.legal_moves())
+    if action_index >= len(sorted_moves):
         raise ValueError(
-            f"action_index {action_index} >= number of legal moves ({len(moves)})"
+            f"action_index {action_index} >= number of legal moves ({len(sorted_moves)})"
         )
-    return moves[action_index]
+    return sorted_moves[action_index]

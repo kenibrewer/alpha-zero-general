@@ -7,7 +7,8 @@ Uses nokamute for game logic and HiveLogic for board encoding.
 from Game import Game
 import nokamute
 from hive.HiveLogic import (
-    BOARD_SIZE, NUM_CHANNELS, ACTION_SIZE,
+    BOARD_SIZE, CENTER, NUM_CHANNELS, NUM_PIECE_TYPES, CHANNELS_PER_LAYER,
+    MAX_STACK_HEIGHT, ACTION_SIZE,
     encode_board, swap_player_channels, canonical_move_ordering,
     get_valid_moves_vector, decode_action,
 )
@@ -17,10 +18,10 @@ import numpy as np
 class HiveGame(Game):
     def __init__(self):
         super().__init__()
-        self._states = {}  # bytes -> (GameState, real_current_player)
+        self._states = {}  # bytes -> (GameState, real_current_player, sorted_moves)
 
-    def _register(self, board, game_state, real_player):
-        self._states[board.tobytes()] = (game_state, real_player)
+    def _register(self, board, game_state, real_player, sorted_moves=None):
+        self._states[board.tobytes()] = (game_state, real_player, sorted_moves)
 
     def _lookup(self, board):
         key = board.tobytes()
@@ -42,9 +43,9 @@ class HiveGame(Game):
         return ACTION_SIZE
 
     def getNextState(self, board, player, action):
-        gs, real_player = self._lookup(board)
+        gs, real_player, cached_moves = self._lookup(board)
         gs_new = gs.clone()
-        move = decode_action(action, gs_new)
+        move = decode_action(action, gs_new, sorted_moves=cached_moves)
         gs_new.apply_move(move)
         next_real_player = -real_player
         new_board = encode_board(gs_new)
@@ -52,29 +53,33 @@ class HiveGame(Game):
         return (new_board, -player)
 
     def getValidMoves(self, board, player):
-        gs, _ = self._lookup(board)
-        return get_valid_moves_vector(gs)
+        gs, real_player, cached_moves = self._lookup(board)
+        if cached_moves is None:
+            cached_moves = canonical_move_ordering(gs.legal_moves())
+            self._register(board, gs, real_player, cached_moves)
+        valids = np.zeros(ACTION_SIZE, dtype=np.float32)
+        n = min(len(cached_moves), ACTION_SIZE)
+        valids[:n] = 1.0
+        return valids
 
     def getGameEnded(self, board, player):
-        gs, real_player = self._lookup(board)
+        gs, real_player, _ = self._lookup(board)
         if not gs.is_over():
             return 0
         winner = gs.winner()
         if winner == 0:
             return 1e-4  # draw
-        # winner is 1 (White) or -1 (Black)
-        # real_player tracks which "player" value corresponds to White
-        # If real_player==1, White is player 1. winner*real_player gives result from player's perspective
         return winner * real_player
 
     def getCanonicalForm(self, board, player):
         if player == 1:
             return board
+        key = board.tobytes()
         canonical = swap_player_channels(board)
-        gs, real_player = self._lookup(board)
-        # Flip real_player: the canonical board presents the game from
-        # the opposite perspective, so winner interpretation must flip too.
-        self._register(canonical, gs, -real_player)
+        canonical_key = canonical.tobytes()
+        if canonical_key not in self._states:
+            gs, real_player, _ = self._states[key]
+            self._register(canonical, gs, -real_player)
         return canonical
 
     def getSymmetries(self, board, pi):
@@ -85,14 +90,16 @@ class HiveGame(Game):
 
     @staticmethod
     def display(board):
-        piece_channels = board[:16]
+        # Check all piece channels across all stack layers
+        num_piece_ch = CHANNELS_PER_LAYER * MAX_STACK_HEIGHT
+        piece_channels = board[:num_piece_ch]
         occupied = np.any(piece_channels > 0, axis=0)
         positions = np.argwhere(occupied)
         if len(positions) == 0:
             print("Empty board")
             return
-        print(f"Board has {len(positions)} occupied positions (layer 0)")
+        print(f"Board has {len(positions)} occupied positions")
         for pos in positions:
-            q, r = pos[0] - 27, pos[1] - 27
+            q, r = pos[0] - CENTER, pos[1] - CENTER
             print(f"  ({q:+d}, {r:+d})", end="")
         print()

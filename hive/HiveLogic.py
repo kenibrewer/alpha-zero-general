@@ -21,14 +21,8 @@ PIECE_TYPE_INDEX = {pt: i for i, pt in enumerate(PIECE_TYPES)}
 MAX_STACK_HEIGHT = 5
 CHANNELS_PER_LAYER = 17   # 8 P1 types + 8 P2 types + 1 height
 NUM_CHANNELS = 89         # 17 * 5 + 4 global planes
-ACTION_SIZE = 6144        # 8 piece types × 768 compact positions (32 × 24)
+ACTION_SIZE = 6144        # indexed legal moves (upper bound)
 MAX_TURNS = 200
-
-# Compact action grid dimensions (action board, NOT the encode board)
-_ACT_Q_SIZE = 32          # q ranges from -16 to +15 (game-space, relative to center)
-_ACT_R_SIZE = 24          # r ranges from -12 to +11
-_ACT_Q_OFFSET = 16        # add to game-space q to get compact index
-_ACT_R_OFFSET = 12        # add to game-space r to get compact index
 
 
 # ---------------------------------------------------------------------------
@@ -39,49 +33,34 @@ def _get_center_offset(pieces):
     """
     Return (q, r) centering position.
 
-    If P1's queen is on the board use its position; otherwise use the centroid
-    (integer-rounded mean) of all pieces.  If the board is empty return (0, 0).
+    If P1's (White's) queen is on the board use its position; otherwise use
+    the centroid (integer-rounded mean) of all pieces.  If no pieces,
+    return (0, 0).
+
+    pieces: list of PyPiece objects with .piece_type, .color, .q, .r attrs.
     """
     if not pieces:
         return (0, 0)
 
-    # pieces is a list of (piece_type, color, q, r, stack_height)
-    for piece_type, color, q, r, _height in pieces:
-        if piece_type == 'queen' and color == 1:
-            return (q, r)
+    for p in pieces:
+        if p.piece_type == 'queen' and p.color == 1:
+            return (p.q, p.r)
 
-    # Centroid of all pieces
-    qs = [p[2] for p in pieces]
-    rs = [p[3] for p in pieces]
+    # Centroid of all pieces (deduplicated by position — use top pieces only)
+    seen = set()
+    qs, rs = [], []
+    for p in pieces:
+        pos = (p.q, p.r)
+        if pos not in seen:
+            seen.add(pos)
+            qs.append(p.q)
+            rs.append(p.r)
     return (round(sum(qs) / len(qs)), round(sum(rs) / len(rs)))
 
 
 def _board_coords(game_q, game_r, offset_q, offset_r):
     """Convert game-space (q, r) to board-space indices."""
     return game_q - offset_q + CENTER, game_r - offset_r + CENTER
-
-
-def _move_to_action_index(move, offset_q, offset_r):
-    """
-    Map a Move to an action index in [0, ACTION_SIZE).
-
-    Uses the compact action grid (_ACT_Q_SIZE × _ACT_R_SIZE) centred on
-    offset_q / offset_r.  Returns -1 if the move falls outside the grid.
-    """
-    piece_idx = PIECE_TYPE_INDEX.get(move.piece_type)
-    if piece_idx is None:
-        return -1
-
-    # Convert to compact-grid coordinates (relative to centering offset)
-    q_rel = move.dest_q - offset_q
-    r_rel = move.dest_r - offset_r
-    q_compact = q_rel + _ACT_Q_OFFSET
-    r_compact = r_rel + _ACT_R_OFFSET
-
-    if not (0 <= q_compact < _ACT_Q_SIZE and 0 <= r_compact < _ACT_R_SIZE):
-        return -1
-
-    return piece_idx * (_ACT_Q_SIZE * _ACT_R_SIZE) + q_compact * _ACT_R_SIZE + r_compact
 
 
 # ---------------------------------------------------------------------------
@@ -100,61 +79,60 @@ def encode_board(game_state):
         layer_offset + 0..7   : P1 piece-type one-hot
         layer_offset + 8..15  : P2 piece-type one-hot
         layer_offset + 16     : stack-height normalised by MAX_STACK_HEIGHT
-                                 (value = (layer_index + 1) / MAX_STACK_HEIGHT
-                                  when a piece occupies this layer)
 
     Channels 85..88 — global planes (uniform value across all spatial cells):
-        85 : current player  (1.0 if P1, 0.0 if P2)
+        85 : current player  (1.0 if P1/White, 0.0 if P2/Black)
         86 : turn number     (normalised: turn / MAX_TURNS)
         87 : P1 queen placed (1.0 / 0.0)
         88 : P2 queen placed (1.0 / 0.0)
     """
     board = np.zeros((NUM_CHANNELS, BOARD_SIZE, BOARD_SIZE), dtype=np.float32)
 
-    pieces = game_state.pieces()            # (type, color, q, r, stack_height) — top piece only
+    pieces = game_state.pieces()
     offset_q, offset_r = _get_center_offset(pieces)
 
-    # Access the raw board dict to iterate over every stack layer.
-    # GameState stores _board as {(q, r): [(piece_type, color), ...]} (bottom to top).
-    raw_board = game_state._board
+    # Group pieces by (q, r) and sort by stack_height to determine layers.
+    # pieces() returns all pieces including underworld (stacked-under) pieces.
+    from collections import defaultdict
+    stacks = defaultdict(list)
+    for p in pieces:
+        stacks[(p.q, p.r)].append(p)
 
-    for (q, r), stack in raw_board.items():
-        if not stack:
-            continue
+    for (q, r), stack in stacks.items():
+        stack.sort(key=lambda p: p.stack_height)
         bq, br = _board_coords(q, r, offset_q, offset_r)
         if not (0 <= bq < BOARD_SIZE and 0 <= br < BOARD_SIZE):
-            continue  # piece is off the encoded board — should not happen in practice
+            continue
 
-        total_height = len(stack)
-        for layer_idx, (piece_type, color) in enumerate(stack):
+        for layer_idx, piece in enumerate(stack):
+            if layer_idx >= MAX_STACK_HEIGHT:
+                break
             layer_offset = layer_idx * CHANNELS_PER_LAYER
-            piece_idx = PIECE_TYPE_INDEX.get(piece_type, -1)
+            piece_idx = PIECE_TYPE_INDEX.get(piece.piece_type, -1)
             if piece_idx < 0:
                 continue
 
-            if color == 1:
+            if piece.color == 1:
                 board[layer_offset + piece_idx, bq, br] = 1.0
             else:
-                board[layer_offset + 8 + piece_idx, bq, br] = 1.0
+                board[layer_offset + NUM_PIECE_TYPES + piece_idx, bq, br] = 1.0
 
-            # Height channel: normalised depth at this layer
+            # Height channel
             board[layer_offset + 16, bq, br] = (layer_idx + 1) / MAX_STACK_HEIGHT
 
     # Global planes
     current_player = game_state.current_player()
     board[85, :, :] = 1.0 if current_player == 1 else 0.0
     board[86, :, :] = game_state.turn_number() / MAX_TURNS
-
-    queen_placed = game_state._queen_placed
-    board[87, :, :] = 1.0 if queen_placed.get(1, False) else 0.0
-    board[88, :, :] = 1.0 if queen_placed.get(-1, False) else 0.0
+    board[87, :, :] = 1.0 if game_state.white_queen_placed() else 0.0
+    board[88, :, :] = 1.0 if game_state.black_queen_placed() else 0.0
 
     return board
 
 
 def swap_player_channels(board):
     """
-    Return a copy of `board` with P1 and P2 channels swapped for canonical form.
+    Return a copy of *board* with P1 and P2 channels swapped for canonical form.
 
     Within each stack layer (17 channels per layer):
         channels 0..7  ↔  channels 8..15
@@ -182,72 +160,46 @@ def swap_player_channels(board):
 
 def canonical_move_ordering(moves):
     """
-    Return a sorted copy of `moves` using each move's sort_key().
+    Return a sorted copy of *moves* using each move's sort_key().
 
-    This gives a deterministic, canonical ordering independent of the order
-    in which moves were generated.  'place' moves sort before 'move' moves
-    because 'move' > 'place' alphabetically and sort_key() starts with
-    move_type — wait, 'move' < 'place' alphabetically, so 'move' sorts first.
-
-    Correct order per the tests: 'place' before 'move'.  sort_key() starts
-    with move_type string.  Since 'move' < 'place' lexicographically, we need
-    a custom key that puts 'place' first, or we rely on the fact that sort_key
-    already sorts 'move' < 'place' … but the test expects 'place' first.
-
-    Implementation: sort by (move_type != 'place', rest_of_key) so that
-    placements always come before movements.
+    sort_key() returns (move_type_idx, piece_type_idx, src_q, src_r, dst_q, dst_r)
+    where move_type_idx 0 = place, 1 = move, so placements naturally sort
+    before movements.
     """
-    def _key(m):
-        # Put placements before movements, then sort by the canonical sort_key
-        type_priority = 0 if m.move_type == 'place' else 1
-        return (type_priority,) + m.sort_key()[1:]  # drop move_type, use rest
-
-    return sorted(moves, key=_key)
+    return sorted(moves, key=lambda m: m.sort_key())
 
 
 def get_valid_moves_vector(game_state):
     """
-    Return a binary numpy vector of shape (ACTION_SIZE,) where entry i is 1.0
-    if the i-th canonical action is legal, 0.0 otherwise.
+    Return a binary numpy vector of shape (ACTION_SIZE,) where entry *i* is
+    1.0 if the *i*-th move in canonical ordering is legal, 0.0 otherwise.
+
+    The canonical ordering is determined by sorting legal_moves() via
+    sort_key().  Index *i* simply maps to the *i*-th element in that sorted
+    list.
     """
+    moves = canonical_move_ordering(game_state.legal_moves())
     valids = np.zeros(ACTION_SIZE, dtype=np.float32)
-
-    pieces = game_state.pieces()
-    offset_q, offset_r = _get_center_offset(pieces)
-
-    for move in game_state.legal_moves():
-        idx = _move_to_action_index(move, offset_q, offset_r)
-        if 0 <= idx < ACTION_SIZE:
-            valids[idx] = 1.0
-
+    for i in range(len(moves)):
+        if i >= ACTION_SIZE:
+            break
+        valids[i] = 1.0
     return valids
 
 
 def decode_action(action_index, game_state):
     """
-    Map an action index back to a Move object in game-space coordinates.
+    Map an action index back to a PyMove object.
 
-    Only placement moves are supported in this implementation (the mock
-    nokamute backend only generates placement moves).
+    The action index is simply the position in the canonically-sorted legal
+    move list.
     """
-    from hive.mock_nokamute import Move
-
     if not (0 <= action_index < ACTION_SIZE):
         raise ValueError(f"action_index {action_index} out of range [0, {ACTION_SIZE})")
 
-    piece_idx = action_index // (_ACT_Q_SIZE * _ACT_R_SIZE)
-    remainder = action_index % (_ACT_Q_SIZE * _ACT_R_SIZE)
-    q_compact = remainder // _ACT_R_SIZE
-    r_compact = remainder % _ACT_R_SIZE
-
-    piece_type = PIECE_TYPES[piece_idx]
-    q_rel = q_compact - _ACT_Q_OFFSET
-    r_rel = r_compact - _ACT_R_OFFSET
-
-    # Convert back to game-space using the centering offset
-    pieces = game_state.pieces()
-    offset_q, offset_r = _get_center_offset(pieces)
-    dest_q = q_rel + offset_q
-    dest_r = r_rel + offset_r
-
-    return Move('place', piece_type, dest_q=dest_q, dest_r=dest_r)
+    moves = canonical_move_ordering(game_state.legal_moves())
+    if action_index >= len(moves):
+        raise ValueError(
+            f"action_index {action_index} >= number of legal moves ({len(moves)})"
+        )
+    return moves[action_index]

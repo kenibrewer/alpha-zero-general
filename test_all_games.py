@@ -50,6 +50,14 @@ from rts.keras.NNet import NNetWrapper as RTSKerasNNet
 from dotsandboxes.DotsAndBoxesGame import DotsAndBoxesGame
 from dotsandboxes.keras.NNet import NNetWrapper as DotsAndBoxesKerasNNet
 
+try:
+    from hive.HiveGame import HiveGame
+    from hive.HivePlayers import RandomPlayer as HiveRandomPlayer
+    from hive.pytorch.NNet import NNetWrapper as HivePytorchNNet
+    HIVE_AVAILABLE = True
+except ImportError:
+    HIVE_AVAILABLE = False
+
 import numpy as np
 from utils import *
 
@@ -95,6 +103,16 @@ class TestAllGames(unittest.TestCase):
 
     def test_dotsandboxes_keras(self):
         self.execute_game_test(DotsAndBoxesGame(3), DotsAndBoxesKerasNNet)
+
+    @unittest.skipUnless(HIVE_AVAILABLE, "Hive dependencies not installed")
+    def test_hive_pytorch(self):
+        rp = HiveRandomPlayer(HiveGame()).play
+        args = dotdict({'numMCTSSims': 5, 'cpuct': 1.0})
+        game = HiveGame()
+        mcts = MCTS(game, HivePytorchNNet(game), args)
+        n1p = lambda x: np.argmax(mcts.getActionProb(x, temp=0))
+        arena = Arena.Arena(n1p, rp, game)
+        print(arena.playGames(2, verbose=False))
 
 if __name__ == '__main__':
     unittest.main()

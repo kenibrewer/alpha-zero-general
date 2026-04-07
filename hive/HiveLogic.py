@@ -118,7 +118,8 @@ def encode_board(game_state):
             else:
                 board[layer_offset + NUM_PIECE_TYPES + piece_idx, bq, br] = 1.0
 
-            # Height channel
+            # Height channel: layer_idx is 0-based, so (layer_idx + 1) equals
+            # the piece's 1-based stack_height for properly sorted stacks.
             board[layer_offset + 16, bq, br] = (layer_idx + 1) / MAX_STACK_HEIGHT
 
     # Global planes

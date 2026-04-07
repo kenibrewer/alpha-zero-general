@@ -154,6 +154,94 @@ class TestCenteringOnQueen(unittest.TestCase):
         np.testing.assert_array_equal(board[88], 1.0)
 
 
+class TestCentroidCentering(unittest.TestCase):
+    """When no queen is placed, board centers on centroid of pieces."""
+
+    def test_two_pieces_centroid(self):
+        gs = nokamute.GameState()
+        # Place white piece at (0, 0)
+        moves = gs.legal_moves()
+        gs.apply_move([m for m in moves if m.piece_type == 'ant'][0])
+        # Place black piece adjacent
+        moves = gs.legal_moves()
+        gs.apply_move(moves[0])
+
+        board = encode_board(gs)
+        # Both pieces should be near CENTER (centroid-centered)
+        # Just verify something is encoded and centered
+        piece_planes = board[:16]
+        occupied = np.any(piece_planes > 0, axis=0)
+        positions = np.argwhere(occupied)
+        self.assertEqual(len(positions), 2)
+        # Centroid of positions should be near CENTER
+        mean_q = positions[:, 0].mean()
+        mean_r = positions[:, 1].mean()
+        self.assertAlmostEqual(mean_q, CENTER, delta=1)
+        self.assertAlmostEqual(mean_r, CENTER, delta=1)
+
+
+class TestStackedPieceEncoding(unittest.TestCase):
+    """Test that stacked pieces (beetle climbing) are encoded in correct layers."""
+
+    def test_beetle_stack_encoding(self):
+        """Play enough moves to get a beetle on top and verify layer encoding."""
+        import random
+        random.seed(123)
+        # Play a random game looking for stacking
+        gs = nokamute.GameState()
+        for _ in range(60):
+            moves = gs.legal_moves()
+            if not moves or gs.is_over():
+                break
+            gs.apply_move(random.choice(moves))
+
+        pieces = gs.pieces()
+        # Group by position to find stacks
+        from collections import defaultdict
+        stacks = defaultdict(list)
+        for p in pieces:
+            stacks[(p.q, p.r)].append(p)
+        multi = {pos: s for pos, s in stacks.items() if len(s) > 1}
+
+        if not multi:
+            self.skipTest("Random game didn't produce stacking — try different seed")
+
+        board = encode_board(gs)
+        # Verify a stacked position has pieces in multiple layers
+        for (q, r), stack in multi.items():
+            stack.sort(key=lambda p: p.stack_height)
+            # Find White queen for centering
+            wq = None
+            for p in pieces:
+                if p.piece_type == 'queen' and p.color == 1:
+                    wq = (p.q, p.r)
+            if wq:
+                bq = q - wq[0] + CENTER
+                br = r - wq[1] + CENTER
+            else:
+                continue
+            if not (0 <= bq < BOARD_SIZE and 0 <= br < BOARD_SIZE):
+                continue
+
+            # Bottom piece should be in layer 0
+            bottom = stack[0]
+            bottom_ch = PIECE_TYPE_INDEX[bottom.piece_type]
+            if bottom.color == -1:
+                bottom_ch += NUM_PIECE_TYPES
+            self.assertEqual(board[bottom_ch, bq, br], 1.0,
+                             f"Bottom piece {bottom.piece_type} not in layer 0")
+
+            # Top piece should be in layer len(stack)-1
+            top = stack[-1]
+            layer = len(stack) - 1
+            top_ch = layer * CHANNELS_PER_LAYER + PIECE_TYPE_INDEX[top.piece_type]
+            if top.color == -1:
+                top_ch += NUM_PIECE_TYPES
+            self.assertEqual(board[top_ch, bq, br], 1.0,
+                             f"Top piece {top.piece_type} not in layer {layer}")
+            break  # One stack verified is enough
+
+
 class TestSwapPlayerChannels(unittest.TestCase):
 
     def test_roundtrip(self):

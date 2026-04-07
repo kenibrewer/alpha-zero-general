@@ -72,7 +72,9 @@ class HiveGame(Game):
             return board
         canonical = swap_player_channels(board)
         gs, real_player = self._lookup(board)
-        self._register(canonical, gs, real_player)
+        # Flip real_player: the canonical board presents the game from
+        # the opposite perspective, so winner interpretation must flip too.
+        self._register(canonical, gs, -real_player)
         return canonical
 
     def getSymmetries(self, board, pi):

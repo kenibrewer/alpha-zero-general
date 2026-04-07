@@ -26,8 +26,8 @@ class GreedyPlayer:
             p1_count = np.sum(next_board[:8] > 0)
             p2_count = np.sum(next_board[8:16] > 0)
             score = p1_count - p2_count
-            candidates.append((-score, a))
-        candidates.sort()
+            candidates.append((score, a))
+        candidates.sort(reverse=True)
         return candidates[0][1]
 
 

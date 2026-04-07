@@ -106,9 +106,9 @@ class TestAllGames(unittest.TestCase):
 
     @unittest.skipUnless(HIVE_AVAILABLE, "Hive dependencies not installed")
     def test_hive_pytorch(self):
-        rp = HiveRandomPlayer(HiveGame()).play
-        args = dotdict({'numMCTSSims': 5, 'cpuct': 1.0})
         game = HiveGame()
+        rp = HiveRandomPlayer(game).play
+        args = dotdict({'numMCTSSims': 5, 'cpuct': 1.0})
         mcts = MCTS(game, HivePytorchNNet(game), args)
         n1p = lambda x: np.argmax(mcts.getActionProb(x, temp=0))
         arena = Arena.Arena(n1p, rp, game)
